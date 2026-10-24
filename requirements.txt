@@ -11,3 +11,4 @@ plotly>=5.0.0
 duckdb>=0.7.0
 polars
 streamlit
+xgboost>=2.1,<4

@@ -5,15 +5,24 @@ Key concepts:
 - Regulation: periods 1-3
 - Regular season OT: period 4, 3v3 format (max 5 minutes, then shootout)
 - Playoff OT: period 4+, 5v5 format (20 minute periods, no shootout)
-- Shootout: period 5 (only in regular season)
+- Shootout: regular-season overtime with no overtime goal; attempt rows may be absent
 
 Classification logic:
-- is_playoff_game=0 + period>4 → shootout game (excluded from modeling)
+- regular-season period 4 with no period-4 goal → shootout game (excluded)
 - is_playoff_game=0 + period=4 → regular season OT
 - is_playoff_game=1 + period>=4 → playoff OT
 """
 from enum import Enum
 import pandas as pd
+
+
+def _game_group_columns(df: pd.DataFrame) -> list[str]:
+    """Return columns that uniquely identify a game in the current frame."""
+    if "game_id_unique" in df.columns:
+        return ["game_id_unique"]
+    if "season" in df.columns:
+        return ["season", "game_id"]
+    return ["game_id"]
 
 
 class GameState(Enum):
@@ -60,11 +69,11 @@ class GameState(Enum):
 
 def is_shootout_game(df: pd.DataFrame) -> pd.Series:
     """
-    Identify games that contain shootout shots.
+    Identify regular-season games decided by a shootout.
     
-    A shootout game is:
-    - Regular season (is_playoff_game == 0)
-    - AND has shots from period 5 (shootout period)
+    MoneyPuck shot files may omit shootout attempts. A regular-season game
+    reaching period 5 is a shootout; if the file stops at period 4, no goal
+    in period 4 identifies an overtime game decided by shootout.
     
     Args:
         df: DataFrame with 'game_id', 'period', 'is_playoff_game' columns
@@ -75,12 +84,20 @@ def is_shootout_game(df: pd.DataFrame) -> pd.Series:
     Note: This marks EVERY SHOT in a shootout game as True, not just period 5 shots.
     To filter out shootout games entirely, use filter_out_shootouts().
     """
-    # Find games that went to period 5 (shootout)
-    max_periods = df.groupby("game_id")["period"].max()
-    games_with_shootout = max_periods[max_periods >= 5].index
-    
-    # Mark all shots from shootout games
-    return df["game_id"].isin(games_with_shootout)
+    # Playoff games can reach period 5+ during overtime. Regular-season
+    # shootouts may have no period-5 rows in MoneyPuck's shot files.
+    game_cols = _game_group_columns(df)
+    max_periods = df.groupby(game_cols)["period"].transform("max")
+    goal_col = "is_goal" if "is_goal" in df.columns else "goal"
+    overtime_goals = (
+        df[goal_col].where(df["period"].eq(4), 0)
+        .groupby([df[col] for col in game_cols], sort=False)
+        .transform("sum")
+    )
+    has_shootout = (max_periods >= 5) | (
+        max_periods.eq(4) & overtime_goals.eq(0)
+    )
+    return df["is_playoff_game"].eq(0) & has_shootout
 
 
 def filter_out_shootouts(df: pd.DataFrame, keep_shootouts: bool = False) -> pd.DataFrame:
@@ -109,7 +126,10 @@ def filter_out_shootouts(df: pd.DataFrame, keep_shootouts: bool = False) -> pd.D
     df_filtered = df[~shootout_mask].copy()
     rows_after = len(df_filtered)
     
-    games_removed = shootout_mask.groupby(df["game_id"]).first().sum()
+    game_cols = _game_group_columns(df)
+    games_removed = shootout_mask.groupby(
+        [df[col] for col in game_cols], sort=False
+    ).first().sum()
     rows_removed = rows_before - rows_after
     
     print(f"   Removed {int(games_removed):.0f} shootout games ({rows_removed:,} shots)")

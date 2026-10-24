@@ -107,7 +107,9 @@ LIGHTGBM_PARAMS = {
 }
 
 # Feature engineering
-EXCLUDE_COLUMNS = {'game_id', 'shot_id', 'target_home_win'}
+EXCLUDE_COLUMNS = {
+    'game_id', 'game_id_unique', 'shot_id', 'season', 'target_home_win'
+}
 CATEGORICAL_FEATURES = ['strength_state']  # Will be label-encoded
 
 # Performance thresholds

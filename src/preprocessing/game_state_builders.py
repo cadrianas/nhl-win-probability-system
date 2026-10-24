@@ -5,13 +5,12 @@ FIXED VERSION: Proper indexing for cumulative xG calculation
 """
 
 import pandas as pd
-import numpy as np
 from src.preprocessing.continuous_time import create_time_features
 from src.preprocessing.strength_state import (
     add_strength_state_column,
     create_strength_features,
 )
-from src.preprocessing.rolling_windows import add_rolling_windows
+from src.preprocessing.rolling_windows import calculate_rolling_shots
 from src.preprocessing.schema import GAME_STATE_COLUMNS
 
 
@@ -32,6 +31,7 @@ def build_single_game_state(row: pd.Series, cumulative_stats: dict) -> dict:
         "period": row["period"],
         "game_seconds_elapsed": row["game_seconds_elapsed"],
         "game_seconds_remaining": row["game_seconds_remaining"],
+        "period_seconds_remaining": row["period_seconds_remaining"],
         "time_decay_factor": row["time_decay_factor"],
         "season": row["season"],
         "is_playoff_game": row["is_playoff_game"],
@@ -78,7 +78,13 @@ def create_game_states(shots: pd.DataFrame) -> pd.DataFrame:
     groupby_col = 'game_id_unique' if 'game_id_unique' in df.columns else 'game_id'
     print(f"   Using '{groupby_col}' for grouping games")
     
-    df = df.sort_values([groupby_col, 'time_elapsed']).reset_index(drop=True)
+    # MoneyPuck's `id` is the event number within a game. Use it to make
+    # same-timestamp shot order explicit; shot_id is a deterministic fallback.
+    order_cols = [groupby_col, 'time_elapsed']
+    for col in ('event_id', 'shot_id'):
+        if col in df.columns and col not in order_cols:
+            order_cols.append(col)
+    df = df.sort_values(order_cols, kind='mergesort').reset_index(drop=True)
     
     # 1. CREATE SCORE DIFFERENTIAL (if missing)
     if 'score_differential' not in df.columns:
@@ -110,11 +116,11 @@ def create_game_states(shots: pd.DataFrame) -> pd.DataFrame:
         is_away = game_df['team'] == 'AWAY'
         
         # Compute cumulative values with proper indexing
-        home_xg_values = (is_home * game_df['x_goal']).cumsum()
-        away_xg_values = (is_away * game_df['x_goal']).cumsum()
-        
-        home_shots_values = is_home.cumsum()
-        away_shots_values = is_away.cumsum()
+        home_xg_values = (is_home * game_df['x_goal']).cumsum().shift(1).fillna(0)
+        away_xg_values = (is_away * game_df['x_goal']).cumsum().shift(1).fillna(0)
+
+        home_shots_values = is_home.cumsum().shift(1).fillna(0)
+        away_shots_values = is_away.cumsum().shift(1).fillna(0)
         
         # Assign back using the same indices (this ensures alignment)
         df.loc[game_indices, 'cumulative_home_xg'] = home_xg_values.values
@@ -144,23 +150,12 @@ def create_game_states(shots: pd.DataFrame) -> pd.DataFrame:
         game_indices = df[game_mask].index
         game_df = df.loc[game_indices].copy()
         
-        times = game_df['time_elapsed'].values
-        teams = game_df['team'].values
-        
-        # Vectorized approach for rolling windows
-        # Fixed: teams contain 'HOME' or 'AWAY', not team codes!
-        for idx, (time, team) in enumerate(zip(times, teams)):
-            actual_idx = game_indices[idx]  # Get the actual index in df
-            
-            # Last 2 minutes (120 seconds)
-            mask_2min = (times >= time - 120) & (times <= time)
-            df.loc[actual_idx, 'shots_last_2min_home'] = np.sum(teams[mask_2min] == 'HOME')
-            df.loc[actual_idx, 'shots_last_2min_away'] = np.sum(teams[mask_2min] == 'AWAY')
-            
-            # Last 5 minutes (300 seconds)
-            mask_5min = (times >= time - 300) & (times <= time)
-            df.loc[actual_idx, 'shots_last_5min_home'] = np.sum(teams[mask_5min] == 'HOME')
-            df.loc[actual_idx, 'shots_last_5min_away'] = np.sum(teams[mask_5min] == 'AWAY')
+        rolling_2min = calculate_rolling_shots(game_df, window_seconds=120)
+        rolling_5min = calculate_rolling_shots(game_df, window_seconds=300)
+        df.loc[game_indices, 'shots_last_2min_home'] = rolling_2min['shots_home'].to_numpy()
+        df.loc[game_indices, 'shots_last_2min_away'] = rolling_2min['shots_away'].to_numpy()
+        df.loc[game_indices, 'shots_last_5min_home'] = rolling_5min['shots_home'].to_numpy()
+        df.loc[game_indices, 'shots_last_5min_away'] = rolling_5min['shots_away'].to_numpy()
     
     print("   ✓ Rolling window features computed")
     
@@ -168,10 +163,12 @@ def create_game_states(shots: pd.DataFrame) -> pd.DataFrame:
     final_columns = [
         'game_id', 'game_id_unique', 'shot_id', 'season', 'is_playoff_game', 'period',
         'time_elapsed', 'game_seconds_elapsed', 'time_in_period_seconds',
-        'time_in_period_minutes', 'game_seconds_remaining',
+        'time_in_period_minutes', 'game_seconds_remaining', 'period_seconds_remaining',
         'home_team_code', 'away_team_code', 'home_team_goals', 'away_team_goals',
         'score_differential', 'strength_state', 'game_state',
         'is_even_strength', 'is_power_play', 'is_empty_net', 'is_3v3',
+        'home_empty_net', 'away_empty_net',
+        'home_skaters_on_ice', 'away_skaters_on_ice',
         'x_coord', 'y_coord', 'shot_distance', 'shot_angle',
         'cumulative_home_xg', 'cumulative_away_xg', 'xg_differential',
         'cumulative_home_shots', 'cumulative_away_shots', 'shot_differential',

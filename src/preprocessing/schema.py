@@ -306,10 +306,12 @@ RAW_SHOT_DTYPES = {
 
 SHOTS_CLEANED_DTYPES = {
     **RAW_SHOT_DTYPES,  # Include all raw columns
+    "game_id_unique": "int64",
     
     # Derived time features (created by create_time_features)
     "game_seconds_elapsed": "int32",
     "game_seconds_remaining": "int32",
+    "period_seconds_remaining": "int32",
     "time_in_period_seconds": "int32",
     "time_in_period_minutes": "float32",
     "time_decay_factor": "float32",
@@ -344,6 +346,7 @@ SHOTS_CLEANED_DTYPES = {
 GAME_STATE_DTYPES = {
     # Identifiers
     "game_id": "int32",
+    "game_id_unique": "int64",
     "shot_id": "int32",
     "season": "int16",
     "is_playoff_game": "bool",
@@ -355,6 +358,7 @@ GAME_STATE_DTYPES = {
     "time_in_period_seconds": "int32",
     "time_in_period_minutes": "float32",
     "game_seconds_remaining": "int32",
+    "period_seconds_remaining": "int32",
     "time_decay_factor": "float32",
     
     # Game classification
@@ -371,6 +375,10 @@ GAME_STATE_DTYPES = {
     "is_power_play": "bool",
     "is_empty_net": "bool",
     "is_3v3": "bool",
+    "home_empty_net": "bool",
+    "away_empty_net": "bool",
+    "home_skaters_on_ice": "int8",
+    "away_skaters_on_ice": "int8",
     
     # Shot location
     "x_coord": "float32",
@@ -405,11 +413,12 @@ GAME_STATE_DTYPES = {
 
 GAME_STATE_COLUMNS = [
     # Identifiers
-    "game_id", "shot_id", "season", "is_playoff_game", "period",
+    "game_id", "game_id_unique", "shot_id", "season", "is_playoff_game", "period",
     
     # Time features
     "time_elapsed", "game_seconds_elapsed", "time_in_period_seconds",
-    "time_in_period_minutes", "game_seconds_remaining", "time_decay_factor",
+    "time_in_period_minutes", "game_seconds_remaining", "period_seconds_remaining",
+    "time_decay_factor",
     
     # Game classification
     "game_state",
@@ -419,6 +428,7 @@ GAME_STATE_COLUMNS = [
     
     # Strength state
     "strength_state", "is_even_strength", "is_power_play", "is_empty_net", "is_3v3",
+    "home_empty_net", "away_empty_net", "home_skaters_on_ice", "away_skaters_on_ice",
     
     # Shot location
     "x_coord", "y_coord", "shot_distance", "shot_angle",

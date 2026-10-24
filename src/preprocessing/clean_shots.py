@@ -85,7 +85,10 @@ def main():
     shots = create_time_features(shots)
     
     # Verify time features were created
-    time_cols = ['game_seconds_elapsed', 'game_seconds_remaining', 'time_decay_factor']
+    time_cols = [
+        'game_seconds_elapsed', 'game_seconds_remaining',
+        'period_seconds_remaining', 'time_decay_factor'
+    ]
     for col in time_cols:
         if col not in shots.columns:
             print(f"   ❌ ERROR: {col} not created!")
@@ -154,6 +157,7 @@ def main():
     critical = [
         'game_id', 'game_id_unique', 'period', 'time_elapsed',
         'game_seconds_elapsed', 'game_seconds_remaining',
+        'period_seconds_remaining',
         'game_state', 'strength_state', 'target_home_win'
     ]
     all_present = True

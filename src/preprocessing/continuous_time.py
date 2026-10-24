@@ -1,15 +1,16 @@
 """
-Convert period-based time to continuous game seconds.
+Derive continuous game time and meaningful regulation/period clocks.
 
 Key principle:
 - MoneyPuck's 'time' column is already total elapsed seconds from puck drop
 - We derive 'time_in_period' from (time_elapsed, period) for interpretability
 - No time resets at period boundaries
-- OT extends naturally as additional 1200-second blocks
-- This is ESSENTIAL for sequential models (LSTM, Transformers)
+- Overtime extends the continuous elapsed clock
+- Regulation time remaining is zero in overtime; the current-period clock
+  uses five minutes for regular-season OT and twenty minutes for playoff OT
 
 Why this matters:
-- Time decay features work correctly across periods
+- Regulation time decay stops at the end of regulation
 - Momentum features don't reset arbitrarily
 - Deep learning models learn continuous temporal patterns
 """
@@ -55,32 +56,20 @@ def compute_time_in_period(time_elapsed: float, period: int) -> float:
     return time_in_period
 
 
-def compute_game_seconds_remaining(time_elapsed: float, period: int, is_playoff: bool) -> float:
-    """
-    Compute seconds remaining in the game.
+def compute_game_seconds_remaining(time_elapsed: float) -> float:
+    """Return regulation time remaining, zero for all overtime events."""
+    return max(0.0, 3 * SECONDS_PER_PERIOD - time_elapsed)
 
-    Args:
-        time_elapsed: Total seconds from game start
-        period: Current period
-        is_playoff: Whether playoff (relevant for OT rules)
 
-    Returns:
-        Seconds remaining (or approximation for OT)
-
-    Note:
-    - For regulation: simple 3600 - elapsed
-    - For OT: approximation; assume game could go to ~5 OT periods
-    """
-    if period <= 3:
-        # Regulation: always 3600 seconds total (3 × 1200)
-        remaining = 3600 - time_elapsed
-    else:
-        # OT: approximation. Assume max of 5 OT periods (10 × 1200 = 12000 seconds total)
-        max_game_seconds = 3600 + (5 * SECONDS_PER_PERIOD)
-        remaining = max_game_seconds - time_elapsed
-        remaining = max(0, remaining)  # Never negative
-
-    return remaining
+def compute_period_seconds_remaining(
+    time_elapsed: float, period: int, is_playoff: bool
+) -> float:
+    """Return time left in the current period (not in the entire game)."""
+    period_length = SECONDS_PER_PERIOD
+    if period == 4 and not is_playoff:
+        period_length = 300  # Regular-season overtime is five minutes.
+    time_in_period = compute_time_in_period(time_elapsed, period)
+    return max(0.0, period_length - time_in_period)
 
 
 def create_time_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -96,7 +85,8 @@ def create_time_features(df: pd.DataFrame) -> pd.DataFrame:
     - 'game_seconds_elapsed': Copy of time_elapsed (total elapsed seconds)
     - 'time_in_period_seconds': Seconds into current period (0-1200)
     - 'time_in_period_minutes': Minutes into current period (0-20)
-    - 'game_seconds_remaining': Seconds until game end (approximation for OT)
+    - 'game_seconds_remaining': Regulation time remaining; zero in overtime
+    - 'period_seconds_remaining': Seconds remaining in the current period
     - 'time_decay_factor': Normalized remaining time (1.0 at start, 0.0 at regulation end)
 
     Args:
@@ -123,10 +113,13 @@ def create_time_features(df: pd.DataFrame) -> pd.DataFrame:
 
     # Compute remaining seconds
     df["game_seconds_remaining"] = df.apply(
-        lambda row: compute_game_seconds_remaining(
-            row["time_elapsed"], 
-            row["period"], 
-            row["is_playoff_game"]
+        lambda row: compute_game_seconds_remaining(row["time_elapsed"]),
+        axis=1,
+    ).astype("int32")
+
+    df["period_seconds_remaining"] = df.apply(
+        lambda row: compute_period_seconds_remaining(
+            row["time_elapsed"], row["period"], row["is_playoff_game"]
         ),
         axis=1,
     ).astype("int32")

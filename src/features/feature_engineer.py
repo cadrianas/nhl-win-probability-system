@@ -1,13 +1,9 @@
 """
-Phase 2: Feature Engineering with Polars (CORRECTED)
+Phase 2: Feature Engineering with Polars
 =====================================================
 
-This version works with the ACTUAL Phase 1 output schema:
-- Input: 37 columns from game_states.parquet
-- Output: Core + Context + Interaction features
-
-Fixed: core_features() now recomputes xg_differential and shot_differential
-from the working cumulative columns instead of using the broken zeros.
+This module consumes the Phase 1 game-state output and adds context and
+interaction features.
 """
 
 import polars as pl
@@ -28,13 +24,11 @@ class FeatureEngineer:
     Feature engineering orchestrator (corrected for actual Phase 1 schema).
     
     Available input columns from Phase 1:
-    - game_id, shot_id, season, period, is_playoff_game
-    - time_elapsed, game_seconds_remaining
-    - score_differential, strength_state
-    - is_even_strength, is_power_play, is_empty_net
-    - cumulative_home_xg, cumulative_away_xg (working!)
-    - cumulative_home_shots, cumulative_away_shots (working!)
-    - xg_differential (broken - all zeros), shot_differential (broken - all zeros)
+    - game_id, game_id_unique, shot_id, season, period, is_playoff_game
+    - time_elapsed, regulation seconds remaining, current-period seconds remaining
+    - score_differential, strength_state, on-ice skater counts
+    - even-strength, power-play, empty-net, and overtime indicators
+    - pre-shot cumulative shot counts and xG by team
     - target_home_win
     """
     
@@ -68,27 +62,30 @@ class FeatureEngineer:
     
     def core_features(self) -> Union[pl.LazyFrame, pl.DataFrame]:
         """
-        Core features: select from Phase 1 + RECOMPUTE broken differentials.
-        
-        Phase 1 has cumulative_home_xg and cumulative_away_xg (working!)
-        But xg_differential and shot_differential are 0 (broken!)
-        
-        Solution: Recompute from the working cumulative values.
+        Select prediction-time fields and recompute history differentials
+        from the cumulative values for consistency.
         """
         
         core = self.states.select([
             'game_id',
+            'game_id_unique',
             'shot_id',
             'season',
             'period',
             'time_elapsed',
             'game_seconds_remaining',
+            'period_seconds_remaining',
             'is_playoff_game',
             'score_differential',  # This one works fine
             'strength_state',
             'is_even_strength',
             'is_power_play',
             'is_empty_net',
+            'is_3v3',
+            'home_empty_net',
+            'away_empty_net',
+            'home_skaters_on_ice',
+            'away_skaters_on_ice',
             'target_home_win',
             'cumulative_home_xg',  
             'cumulative_away_xg',  
@@ -96,8 +93,7 @@ class FeatureEngineer:
             'cumulative_away_shots',  
         ])
         
-        # RECOMPUTE the differentials from cumulative values
-        # (Phase 1 computed these as 0, which is wrong)
+        # Recompute differentials from the cumulative values.
         core = core.with_columns([
             (pl.col('cumulative_home_xg') - pl.col('cumulative_away_xg'))
             .alias('xg_differential'),
@@ -136,10 +132,19 @@ class FeatureEngineer:
                 # Time pressure: how much time left? (0=none, 1=full game = 3600s)
                 (pl.col('game_seconds_remaining') / 3600.0)
                 .alias('time_remaining_normalized'),
+
+                (
+                    pl.col('period_seconds_remaining')
+                    / pl.when((pl.col('period') == 4) & (~pl.col('is_playoff_game')))
+                    .then(300.0)
+                    .otherwise(1200.0)
+                ).alias('period_time_remaining_normalized'),
                 
                 # Is it late game? (last 5 minutes = 300 seconds)
-                (pl.col('game_seconds_remaining') < 300).cast(pl.Int32)
+                ((pl.col('period') <= 3) & (pl.col('game_seconds_remaining') < 300)).cast(pl.Int32)
                 .alias('is_late_game'),
+
+                (pl.col('period') > 3).cast(pl.Int32).alias('is_overtime'),
                 
                 # Is it close? (within 1 goal)
                 (pl.col('score_differential').abs() <= 1).cast(pl.Int32)
@@ -150,10 +155,13 @@ class FeatureEngineer:
                 (pl.col('period') == 2).cast(pl.Int32).alias('is_period_2'),
                 (pl.col('period') >= 3).cast(pl.Int32).alias('is_period_3plus'),
                 
-                # Game phase (0=start, 1=end of regulation at 3600s)
-                # Approximate: time_elapsed / 3600 (rough estimate)
+                # Regulation phase stays at 1 during overtime.
                 pl.when(pl.col('time_elapsed') > 0)
-                .then(pl.col('time_elapsed') / 3600.0)
+                .then(
+                    pl.when(pl.col('time_elapsed') > 3600)
+                    .then(3600.0)
+                    .otherwise(pl.col('time_elapsed')) / 3600.0
+                )
                 .otherwise(0.0)
                 .alias('game_phase'),
             ])
@@ -203,6 +211,79 @@ class FeatureEngineer:
         )
         
         return interactions
+
+    def research_feature_sets(self) -> Dict[str, Union[pl.LazyFrame, pl.DataFrame]]:
+        """Build the three matched feature sets defined by the study."""
+        if self.states is None:
+            raise ValueError("Call load_data() before building research feature sets")
+
+        metadata = [
+            'game_id', 'game_id_unique', 'shot_id', 'season', 'target_home_win'
+        ]
+        game_state = [
+            'period', 'time_elapsed', 'game_seconds_remaining',
+            'period_seconds_remaining', 'is_playoff_game', 'score_differential',
+            'home_skaters_on_ice', 'away_skaters_on_ice',
+            'home_empty_net', 'away_empty_net', 'strength_state',
+            'is_even_strength', 'is_power_play', 'is_3v3',
+        ]
+        shot_counts = ['cumulative_home_shots', 'cumulative_away_shots']
+        shot_quality = ['cumulative_home_xg', 'cumulative_away_xg']
+
+        specifications = {
+            'state': metadata + game_state,
+            'state_plus_shot_counts': metadata + game_state + shot_counts,
+            'state_plus_shot_counts_xg': (
+                metadata + game_state + shot_counts + shot_quality
+            ),
+        }
+        return {
+            name: self.states.select(columns)
+            for name, columns in specifications.items()
+        }
+
+    def split_research_feature_sets(
+        self, split_season: int = None
+    ) -> Dict[str, Tuple[Union[pl.LazyFrame, pl.DataFrame], Union[pl.LazyFrame, pl.DataFrame]]]:
+        """Apply the same season boundary to every research feature set."""
+        split_season = split_season or self.config['train_test_split_season']
+        return {
+            name: (
+                features.filter(pl.col('season') < split_season),
+                features.filter(pl.col('season') >= split_season),
+            )
+            for name, features in self.research_feature_sets().items()
+        }
+
+    def export_research_feature_sets(
+        self,
+        output_dir: Union[Path, str],
+        split_season: int = None,
+        format: str = 'csv',
+    ) -> Dict[str, Dict[str, Path]]:
+        """Export matched train/test files for all three research variants."""
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        split_season = split_season or self.config['train_test_split_season']
+        exports = {}
+
+        for name, (train, test) in self.split_research_feature_sets(split_season).items():
+            if hasattr(train, 'collect'):
+                train, test = train.collect(), test.collect()
+            suffix = 'csv' if format == 'csv' else 'parquet'
+            train_path = output_dir / f'{name}_train.{suffix}'
+            test_path = output_dir / f'{name}_test.{suffix}'
+            if format == 'csv':
+                train.write_csv(train_path)
+                test.write_csv(test_path)
+            elif format == 'parquet':
+                train.write_parquet(train_path)
+                test.write_parquet(test_path)
+            else:
+                raise ValueError("format must be 'csv' or 'parquet'")
+            exports[name] = {'train': train_path, 'test': test_path}
+
+        return exports
     
     def engineer_all_features(self) -> 'FeatureEngineer':
         """Execute full feature engineering pipeline."""
@@ -249,13 +330,14 @@ class FeatureEngineer:
     def export_features(
         self,
         output_dir: Union[Path, str],
-        format: str = 'csv'
+        format: str = 'csv',
+        split_season: int = None,
     ) -> Dict[str, Path]:
         """Export train/test features to disk."""
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        train, test = self.create_train_test_split()
+        train, test = self.create_train_test_split(split_season)
         
         print(f"💾 Exporting features to {output_dir}")
         
@@ -358,7 +440,9 @@ class FeatureEngineer:
         print(f"   - Has rows: {results['has_rows']} ({len(features):,})")
         
         # Check 2: No critical nulls
-        critical_cols = ['game_id', 'target_home_win', 'score_differential']
+        critical_cols = [
+            'game_id', 'game_id_unique', 'target_home_win', 'score_differential'
+        ]
         has_critical_nulls = any(
             features[col].null_count() > 0 
             for col in critical_cols if col in features.columns
@@ -373,7 +457,8 @@ class FeatureEngineer:
         print(f"   - Target balance (home %): {home_win_pct}% - {results['balanced_target']}")
         
         # Check 4: Unique games
-        n_games = features['game_id'].n_unique()
+        game_key = 'game_id_unique' if 'game_id_unique' in features.columns else 'game_id'
+        n_games = features[game_key].n_unique()
         results['expected_game_count'] = n_games >= 1000  # At least 1000 games
         print(f"   - Game count: {n_games} games")
         
@@ -402,7 +487,12 @@ def quick_feature_engineering(
     stats = engineer.compute_statistics()
     
     # Export
-    exports = engineer.export_features(output_dir, format=export_format)
+    exports = engineer.export_features(
+        output_dir, format=export_format, split_season=split_season
+    )
+    research_exports = engineer.export_research_feature_sets(
+        output_dir, format=export_format, split_season=split_season
+    )
     
     # Save stats
     stats_path = Path(output_dir) / 'feature_statistics.json'
@@ -412,6 +502,7 @@ def quick_feature_engineering(
         'validation': validation,
         'statistics': stats,
         'exports': exports,
+        'research_exports': research_exports,
         'engineer': engineer
     }
 

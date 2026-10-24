@@ -1,10 +1,26 @@
 # NHL Win Probability Project 🏒
 
-An end-to-end machine learning pipeline to predict the win probability of NHL games in real-time based on game states and shot-level data.
+A project to estimate NHL win probabilities immediately before recorded shot events using game states and prior shot data.
 
 ## Project Overview
 
 This project transforms raw NHL shot data (MoneyPuck) into a calibrated win probability model. It follows a structured multi-phase pipeline from data cleaning to an interactive dashboard.
+
+## Study Questions
+
+1. Does shot history improve win predictions beyond score, time, and skater counts?
+2. When are win probabilities least reliable?
+3. How well does a model transfer to later seasons?
+
+The study evaluates historical games at recorded shot events. Predictions use information available immediately before each shot and exclude the current shot and its outcome. A live data feed is not part of the current study.
+
+A first chronological logistic-regression comparison is documented in the [guided baseline notebook](notebooks/03_logistic_win_probability_baseline.ipynb). On the held-out 2022–23 seasons, cumulative prior shot counts produced a small improvement over game state alone; adding cumulative xG showed little additional gain. Game-level bootstrap intervals quantify uncertainty. The xG comparison remains provisional while the supplied xG model's season-by-season provenance is checked.
+
+The guided [XGBoost comparison](notebooks/04_xgboost_win_probability_comparison.ipynb) also finds a small point improvement from prior shot counts: held-out shot-weighted log loss changes from 0.49067 to 0.49012. However, all paired game-bootstrap intervals for log loss and Brier score include zero, so the validation does not establish a dependable gain. The 2024–25 and 2025–26 transfer point estimates also favour shot counts, without intervals. Context-specific reliability analysis remains to be done. Bayesian modelling is a later extension; network modelling is deferred. See the [study specification](docs/study_specification.md) and [work plan](docs/work_plan.md) for the protocol and remaining milestones.
+
+## Data Source
+
+Shot data were downloaded from [MoneyPuck.com](https://moneypuck.com/data.htm). See [data documentation](data/README.md) for source details and season naming conventions.
 
 ## Project Structure
 
@@ -42,7 +58,7 @@ The project follows a standardized directory structure managed via `src/utils/pa
 pip install -r requirements.txt
 ```
 
-Note: Additional dependencies like `xgboost`, `lightgbm`, `optuna`, and `shap` may be required for specific phases.
+The requirements include XGBoost for the guided model-comparison notebook. The older exploratory pipeline may need separate optional packages such as LightGBM, Optuna, or SHAP.
 
 ## Execution Pipeline
 
@@ -83,6 +99,6 @@ from src.utils.paths import DATA_PROCESSED, RESULTS_MODELS, ensure_directories
 ensure_directories()  # Call at the start of scripts
 ```
 
-*Note project is not finalised, the next step is integrating Snakefile and LSTM*
+*The project is being revised according to the study specification and work plan. LSTM models and workflow automation are not current milestones.*
 
 *Note: Google Jules was used in this project*

@@ -22,7 +22,10 @@ rad.json
 #Test results file
 TestResults.xml
 
-data/
+data/*
+!data/README.md
 tuning_results/
 
 interview_questions.md
+
+ETH_Soccer_Analytics_Application_and_Hockey_Project (1)

@@ -113,7 +113,9 @@ def check_phase2_outputs() -> Tuple[bool, List[str]]:
                 print("✓ Target column 'target_home_win' present")
             
             # Check for feature columns
-            exclude_cols = {'game_id', 'shot_id', 'target_home_win'}
+            exclude_cols = {
+                'game_id', 'game_id_unique', 'shot_id', 'season', 'target_home_win'
+            }
             feature_cols = [c for c in train_df.columns if c not in exclude_cols]
             print(f"✓ Number of features: {len(feature_cols)}")
             

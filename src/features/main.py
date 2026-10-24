@@ -169,7 +169,10 @@ Examples:
     try:
         # Load data
         print("\n1️⃣  Loading game states...")
-        engineer = FeatureEngineer(paths['input_file'])
+        engineer = FeatureEngineer(
+            paths['input_file'],
+            config={'train_test_split_season': args.split_season},
+        )
         engineer.load_data(lazy=args.lazy)
         
         # Engineer features
@@ -188,7 +191,13 @@ Examples:
         print(f"\n5️⃣  Exporting features ({args.format})...")
         exports = engineer.export_features(
             paths['output_dir'],
-            format=args.format
+            format=args.format,
+            split_season=args.split_season,
+        )
+        research_exports = engineer.export_research_feature_sets(
+            paths['output_dir'],
+            split_season=args.split_season,
+            format=args.format,
         )
         
         # Save statistics
@@ -199,9 +208,13 @@ Examples:
         results = {
             'validation': validation,
             'statistics': stats,
-            'exports': exports
+            'exports': exports,
+            'research_exports': research_exports,
         }
         print_summary(results, paths)
+        print("\nResearch feature-set files:")
+        for feature_set, files in research_exports.items():
+            print(f"   {feature_set}: {files['train'].name}, {files['test'].name}")
         
         return 0
         

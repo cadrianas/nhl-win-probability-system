@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 # Config
 FEATURES_TRAIN_CSV = DATA_PROCESSED / "features_train.csv"
 FEATURES_TEST_CSV = DATA_PROCESSED / "features_test.csv"
-EXCLUDE_COLUMNS = {'game_id_unique', 'shot_id', 'target_home_win'}
+EXCLUDE_COLUMNS = {
+    'game_id', 'game_id_unique', 'shot_id', 'season', 'target_home_win'
+}
 
 def load_data():
     """Load Phase 2 features."""

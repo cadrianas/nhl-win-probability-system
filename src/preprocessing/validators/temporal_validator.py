@@ -7,6 +7,16 @@ Single responsibility: Check temporal logic only.
 import pandas as pd
 
 
+def _game_groups(df: pd.DataFrame):
+    if "game_id_unique" in df.columns:
+        keys = ["game_id_unique"]
+    elif "season" in df.columns:
+        keys = ["season", "game_id"]
+    else:
+        keys = ["game_id"]
+    return df.groupby(keys, sort=False)
+
+
 def check_monotonic_elapsed_time(df: pd.DataFrame) -> list:
     """
     Verify game_seconds_elapsed increases within each game.
@@ -16,7 +26,7 @@ def check_monotonic_elapsed_time(df: pd.DataFrame) -> list:
     """
     issues = []
 
-    for game_id, game_group in df.groupby("game_id"):
+    for game_id, game_group in _game_groups(df):
         if not game_group["game_seconds_elapsed"].is_monotonic_increasing:
             issues.append(
                 {
@@ -38,7 +48,7 @@ def check_period_consistency(df: pd.DataFrame) -> list:
     """
     issues = []
 
-    for game_id, game_group in df.groupby("game_id"):
+    for game_id, game_group in _game_groups(df):
         periods = game_group["period"].unique()
 
         # Periods should be 1, 2, 3, optionally 4, 5, etc.
@@ -66,7 +76,7 @@ def check_time_remaining_valid(df: pd.DataFrame) -> list:
     """
     issues = []
 
-    for game_id, game_group in df.groupby("game_id"):
+    for game_id, game_group in _game_groups(df):
         if not game_group["game_seconds_remaining"].is_monotonic_decreasing:
             issues.append(
                 {

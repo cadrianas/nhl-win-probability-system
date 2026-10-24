@@ -66,9 +66,11 @@ def main():
     print(f"Total games: {states['game_id_unique'].nunique():,}")
     print(f"Avg states per game: {len(states) / states['game_id_unique'].nunique():.1f}")
     print(f"Home win rate: {states['target_home_win'].mean():.1%}")
-    print(
-        f"Regular season: {(~states['is_playoff_game']).sum() / states['game_id_unique'].nunique() * 100:.1f}%"
+    regular_season_games = (
+        states.groupby("game_id_unique")["is_playoff_game"].first().eq(False).sum()
     )
+    regular_season_share = regular_season_games / states["game_id_unique"].nunique()
+    print(f"Regular season games: {regular_season_games:,} ({regular_season_share:.1%})")
 
     print("\n✅ CREATE GAME STATES COMPLETE\n")
 

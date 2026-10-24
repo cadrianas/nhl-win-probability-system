@@ -10,6 +10,17 @@ These features capture recent team performance and pressure.
 """
 
 import pandas as pd
+import numpy as np
+
+
+def _ordered_game(game_group: pd.DataFrame) -> tuple[pd.DataFrame, str]:
+    """Order game events consistently, including events sharing a timestamp."""
+    time_col = "game_seconds_elapsed" if "game_seconds_elapsed" in game_group else "time_elapsed"
+    order_cols = [time_col]
+    for col in ("event_id", "shot_id"):
+        if col in game_group.columns:
+            order_cols.append(col)
+    return game_group.sort_values(order_cols, kind="mergesort"), time_col
 
 
 def calculate_rolling_shots(
@@ -26,32 +37,19 @@ def calculate_rolling_shots(
     Returns:
         Same group with new columns 'shots_home' and 'shots_away' for the window
     """
-    results = []
+    ordered, time_col = _ordered_game(game_group)
+    times = ordered[time_col].to_numpy()
+    teams = ordered["team"].to_numpy()
+    ends = np.arange(len(ordered))  # End is exclusive: current shot is omitted.
+    starts = np.searchsorted(times, times - window_seconds, side="left")
+    home_prefix = np.r_[0, np.cumsum(teams == "HOME")]
+    away_prefix = np.r_[0, np.cumsum(teams == "AWAY")]
+    home_counts = home_prefix[ends] - home_prefix[starts]
+    away_counts = away_prefix[ends] - away_prefix[starts]
 
-    for idx, row in game_group.iterrows():
-        current_time = row["game_seconds_elapsed"]
-        window_start = current_time - window_seconds
-
-        # Shots in this window
-        in_window = game_group[
-            (game_group["game_seconds_elapsed"] >= window_start)
-            & (game_group["game_seconds_elapsed"] <= current_time)
-            & (game_group.index <= idx)  # Only past events
-        ]
-
-        home_team = row["home_team_code"]
-        shots_home = len(in_window[in_window["team"] == home_team])
-        shots_away = len(in_window[in_window["team"] != home_team])
-
-        results.append(
-            {
-                "idx": idx,
-                "shots_home": shots_home,
-                "shots_away": shots_away,
-            }
-        )
-
-    return pd.DataFrame(results).set_index("idx")
+    return pd.DataFrame(
+        {"shots_home": home_counts, "shots_away": away_counts}, index=ordered.index
+    )
 
 
 def add_rolling_windows(game_group: pd.DataFrame) -> pd.DataFrame:
@@ -91,29 +89,15 @@ def calculate_rolling_xg(
     Returns:
         DataFrame with columns 'xg_home' and 'xg_away'
     """
-    results = []
+    ordered, time_col = _ordered_game(game_group)
+    times = ordered[time_col].to_numpy()
+    teams = ordered["team"].to_numpy()
+    xg = ordered["x_goal"].to_numpy()
+    ends = np.arange(len(ordered))
+    starts = np.searchsorted(times, times - window_seconds, side="left")
+    home_prefix = np.r_[0.0, np.cumsum(np.where(teams == "HOME", xg, 0.0))]
+    away_prefix = np.r_[0.0, np.cumsum(np.where(teams == "AWAY", xg, 0.0))]
+    home_xg = home_prefix[ends] - home_prefix[starts]
+    away_xg = away_prefix[ends] - away_prefix[starts]
 
-    for idx, row in game_group.iterrows():
-        current_time = row["game_seconds_elapsed"]
-        window_start = current_time - window_seconds
-
-        # Shots in this window
-        in_window = game_group[
-            (game_group["game_seconds_elapsed"] >= window_start)
-            & (game_group["game_seconds_elapsed"] <= current_time)
-            & (game_group.index <= idx)
-        ]
-
-        home_team = row["home_team_code"]
-        xg_home = in_window[in_window["team"] == home_team]["x_goal"].sum()
-        xg_away = in_window[in_window["team"] != home_team]["x_goal"].sum()
-
-        results.append(
-            {
-                "idx": idx,
-                "xg_home": xg_home,
-                "xg_away": xg_away,
-            }
-        )
-
-    return pd.DataFrame(results).set_index("idx")
+    return pd.DataFrame({"xg_home": home_xg, "xg_away": away_xg}, index=ordered.index)

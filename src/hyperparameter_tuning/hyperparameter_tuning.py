@@ -33,8 +33,12 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from src.utils.paths import RESULTS_MODELS, RESULTS_TUNING, ensure_directories
 
 def preprocess_features(X):
-    """Drop non-numeric columns."""
-    numeric_cols = X.select_dtypes(include=[np.number]).columns
+    """Keep numeric predictors and discard identifiers and partition metadata."""
+    metadata = {'game_id', 'game_id_unique', 'shot_id', 'season'}
+    numeric_cols = [
+        col for col in X.select_dtypes(include=[np.number]).columns
+        if col not in metadata
+    ]
     return X[numeric_cols]
 
     

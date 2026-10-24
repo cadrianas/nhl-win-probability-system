@@ -8,6 +8,16 @@ Key decision:
 """
 
 import pandas as pd
+from src.preprocessing.ot_and_shootout_logic import is_shootout_game
+
+
+def _game_group_columns(df: pd.DataFrame) -> list[str]:
+    """Return columns that uniquely identify a game in the current frame."""
+    if "game_id_unique" in df.columns:
+        return ["game_id_unique"]
+    if "season" in df.columns:
+        return ["season", "game_id"]
+    return ["game_id"]
 
 
 def identify_game_outcomes(df: pd.DataFrame) -> pd.DataFrame:
@@ -24,22 +34,22 @@ def identify_game_outcomes(df: pd.DataFrame) -> pd.DataFrame:
         DataFrame with target variable added
     """
     # Group by game
+    game_cols = _game_group_columns(df)
+    outcomes = df.assign(_is_shootout=is_shootout_game(df))
     game_outcomes = (
-        df.groupby("game_id")
+        outcomes.groupby(game_cols)
         .agg(
             {
                 "home_team_won": "first",  # Should be same for all rows in game
                 "period": "max",
                 "is_playoff_game": "first",
+                "_is_shootout": "max",
             }
         )
         .reset_index()
     )
 
-    # Determine if game went to shootout
-    game_outcomes["went_to_shootout"] = (
-        (game_outcomes["is_playoff_game"] == 0) & (game_outcomes["period"] > 4)
-    )
+    game_outcomes["went_to_shootout"] = game_outcomes.pop("_is_shootout").astype(bool)
 
     # Target: home team won
     # (We filter out shootout games separately)
@@ -69,18 +79,19 @@ def add_target_to_shots(
         raise ValueError("home_team_won not found in dataframe")
 
     # Add target (same for all rows in a game)
-    df["target_home_win"] = df.groupby("game_id")["home_team_won"].transform("first")
+    game_cols = _game_group_columns(df)
+    df["target_home_win"] = df.groupby(game_cols)["home_team_won"].transform("first")
 
     if exclude_shootouts:
         # Identify and remove shootout games
-        max_periods = df.groupby("game_id")["period"].transform("max")
-        is_shootout = (df["is_playoff_game"] == 0) & (max_periods > 4)
+        is_shootout = is_shootout_game(df)
+        games_removed = is_shootout.groupby(
+            [df[col] for col in game_cols], sort=False
+        ).first().sum()
 
         rows_before = len(df)
         df = df[~is_shootout].copy()
         rows_after = len(df)
-
-        games_removed = is_shootout.groupby(df["game_id"]).first().sum()
 
         print(f"Excluded {games_removed:.0f} shootout games: {rows_before - rows_after:,} rows")
 
