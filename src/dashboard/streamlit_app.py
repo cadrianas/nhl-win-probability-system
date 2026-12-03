@@ -10,7 +10,7 @@ from pyarrow import ArrowException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.dashboard.replay import CONTRIBUTION_PREFIX, REPLAY_FILE, SHOT_KEY, match_predictions
-from src.utils.paths import DATA_PROCESSED
+from src.utils.paths import DATA_PROCESSED, RESULTS_METRICS
 
 st.set_page_config(page_title="NHL Win Probability", page_icon="🏒", layout="wide")
 HOME_COLOR = "#1f77b4"
@@ -34,6 +34,29 @@ def probability_label(value):
 
 def difference_label(value):
     return "Unavailable" if pd.isna(value) else f"{value:+.2f} pp"
+
+
+def show_playoff_forecast():
+    with st.container(border=True):
+        st.subheader("2026–27 playoff overtime forecast")
+        try:
+            forecast = pd.read_csv(RESULTS_METRICS / "playoff_ot_2026_27_locked_forecast.csv")
+            rows = forecast.set_index("metric", verify_integrity=True).loc[["log_loss", "brier"]]
+            rows["prob_improved"] = pd.to_numeric(rows["prob_improved"], errors="raise")
+            if not (rows.target_season.eq(2026).all() and rows.baseline.eq(0.5).all()
+                    and rows.prob_improved.between(0, 1).all()):
+                raise ValueError("Invalid locked forecast")
+        except (OSError, KeyError, ValueError):
+            st.warning("The locked playoff forecast is unavailable.")
+            return
+
+        st.write("Chance that adding prior shot counts lowers the average loss across playoff overtime games.")
+        for column, (metric, row) in zip(st.columns(2), rows.iterrows()):
+            label = "Lower log loss" if metric == "log_loss" else "Lower Brier score"
+            difference = 100 * (row.prob_improved - row.baseline)
+            column.metric(label, probability_label(row.prob_improved),
+                          delta=f"{difference_label(difference)} vs. 50/50")
+        st.caption("Locked December 3, 2026. Each overtime game counts equally.")
 
 
 def win_prob_chart(
@@ -220,6 +243,9 @@ def show_snapshot(row):
 
 def main():
     st.title("NHL win probability replay")
+    competition = st.sidebar.radio("Competition", ["Regular season", "Playoffs"])
+    if competition == "Playoffs":
+        show_playoff_forecast()
     st.caption("Pre-shot estimates from the chronological XGBoost study · Shot data by MoneyPuck.com")
 
     states_path = DATA_PROCESSED / "game_states.parquet"
@@ -233,7 +259,6 @@ def main():
         return
 
     season = st.sidebar.selectbox("Season starting year", sorted(games["season"].unique(), reverse=True))
-    competition = st.sidebar.radio("Competition", ["Regular season", "Playoffs"])
     games = games.loc[games["season"].eq(season) & games["is_playoff_game"].eq(competition == "Playoffs")]
     if games.empty:
         st.info(f"No {competition.lower()} games for the selected season.")

@@ -117,6 +117,7 @@ class ReplayDashboardTests(unittest.TestCase):
         app = self.app.run()
         self.assertFalse(app.exception)
         self.assertEqual(app.sidebar.radio[0].value, "Regular season")
+        self.assertNotIn("Lower log loss", [metric.label for metric in app.metric])
         self.assertEqual(app.sidebar.selectbox[-1].value, 11)
         self.assertIn("1 of 2 shots", app.warning[0].value)
         self.assertEqual(app.metric[1].value, "Unavailable")
@@ -130,9 +131,29 @@ class ReplayDashboardTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.sidebar.selectbox[-1].value, 22)
         self.assertFalse(app.warning)
-        self.assertEqual(app.metric[1].value, "20.00%")
+        metrics = {m.label: m for m in app.metric}
+        self.assertEqual(metrics["NYR before last shot · With prior counts"].value, "20.00%")
+        self.assertEqual((metrics["Lower log loss"].value, metrics["Lower log loss"].delta),
+                         ("68.08%", "+18.08 pp vs. 50/50"))
+        self.assertEqual((metrics["Lower Brier score"].value, metrics["Lower Brier score"].delta),
+                         ("68.71%", "+18.71 pp vs. 50/50"))
         self.assertEqual([x.value for x in app.metric[-3:]], ["20.00%", "25.00%", "+5.00 pp"])
         self.assertEqual(app.dataframe[0].value.iloc[-1, -1], "+0.00 pp")
+
+    def test_forecast_visible_without_game_states(self):
+        (self.directory / "game_states.parquet").unlink()
+        app = self.app.run()
+        app.sidebar.radio[0].set_value("Playoffs").run()
+        self.assertFalse(app.exception)
+        self.assertEqual([m.value for m in app.metric], ["68.08%", "68.71%"])
+
+    def test_missing_forecast_keeps_replay_available(self):
+        with patch("src.utils.paths.RESULTS_METRICS", self.directory):
+            app = self.app.run()
+            app.sidebar.radio[0].set_value("Playoffs").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.warning[0].value, "The locked playoff forecast is unavailable.")
+        self.assertIn("Game winner", [m.label for m in app.metric])
 
     def test_one_missing_model_keeps_the_other_prediction(self):
         path = self.directory / REPLAY_FILE
