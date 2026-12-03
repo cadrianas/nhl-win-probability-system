@@ -1,0 +1,3 @@
+target_season,rule,fit_seasons,games,series,metric,prob_improved,baseline,difference_pp,locked_on
+2026,50_50_then_half_season,"2022,2023,2024,2025",82,51,log_loss,0.68077345182438,0.5,18.077345182438,2026-12-03
+2026,50_50_then_half_season,"2022,2023,2024,2025",82,51,brier,0.6871173963524827,0.5,18.71173963524827,2026-12-03
